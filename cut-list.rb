@@ -2,6 +2,50 @@
 
 require 'csv'
 
+class Piece
+  attr_reader :name, :width, :height
+  
+  def initialize(name, width, height)
+    @name = name
+    @width = width.to_f
+    @height = height.to_f
+  end
+  
+  def dimensions
+    [@width, @height]
+  end
+  
+  def normalized_dimensions
+    [@width, @height].sort
+  end
+  
+  def to_s
+    "#{@name} (#{@width} x #{@height})"
+  end
+end
+
+class Box
+  attr_reader :name, :pieces, :quantity
+  
+  def initialize(name, quantity = 1)
+    @name = name
+    @quantity = quantity.to_i
+    @pieces = []
+  end
+  
+  def add_piece(piece)
+    @pieces << piece
+  end
+  
+  def total_pieces_needed
+    @pieces.map { |piece| [@piece, @quantity] }
+  end
+  
+  def to_s
+    "#{@name} (qty: #{@quantity}) - #{@pieces.size} piece types"
+  end
+end
+
 class CutListProcessor
   def initialize(input_file)
     @input_file = input_file
@@ -18,16 +62,18 @@ class CutListProcessor
 
   def read_csv
     CSV.foreach(@input_file, headers: true) do |row|
-      box = {
-        name: row['NAME'],
-        quantity: row['Quantity'].to_i,
-        side_width: row['Side Width'].to_f,
-        side_height: row['Side Height'].to_f,
-        top_bottom_width: row['Top/Bottom Width'].to_f,
-        top_bottom_height: row['Top/Bottom Height'].to_f,
-        back_width: row['Back Width'].to_f,
-        back_height: row['Back Height'].to_f
-      }
+      box = Box.new(row['NAME'], row['Quantity'])
+      
+      # Create pieces for this box
+      side_piece = Piece.new('Side', row['Side Width'], row['Side Height'])
+      top_bottom_piece = Piece.new('Top/Bottom', row['Top/Bottom Width'], row['Top/Bottom Height'])
+      back_piece = Piece.new('Back', row['Back Width'], row['Back Height'])
+      
+      # Add pieces to the box
+      box.add_piece(side_piece)
+      box.add_piece(top_bottom_piece)
+      box.add_piece(back_piece)
+      
       @boxes << box
     end
   end
@@ -40,34 +86,23 @@ class CutListProcessor
       csv << ['Name', 'Piece', 'Width', 'Height', 'Quantity']
       
       @boxes.each do |box|
-        box_quantity = box[:quantity]
-        
-        # Sides (2 per box)
-        csv << [
-          box[:name],
-          'Side',
-          box[:side_width],
-          box[:side_height],
-          2 * box_quantity
-        ]
-        
-        # Top/Bottom (2 per box)
-        csv << [
-          box[:name],
-          'Top/Bottom',
-          box[:top_bottom_width],
-          box[:top_bottom_height],
-          2 * box_quantity
-        ]
-        
-        # Back (1 per box)
-        csv << [
-          box[:name],
-          'Back',
-          box[:back_width],
-          box[:back_height],
-          1 * box_quantity
-        ]
+        box.pieces.each do |piece|
+          # Calculate quantity based on piece type
+          piece_quantity = case piece.name
+                          when 'Side' then 2 * box.quantity
+                          when 'Top/Bottom' then 2 * box.quantity
+                          when 'Back' then 1 * box.quantity
+                          else 1 * box.quantity  # default fallback
+                          end
+          
+          csv << [
+            box.name,
+            piece.name,
+            piece.width,
+            piece.height,
+            piece_quantity
+          ]
+        end
       end
     end
     
@@ -77,32 +112,32 @@ class CutListProcessor
   def generate_cut_list
     output_file = 'cut_list.csv'
     
-    # Hash to store consolidated pieces: {[width, height] => quantity}
+    # Hash to store consolidated pieces: {[smaller_dim, larger_dim] => quantity}
     consolidated_pieces = Hash.new(0)
     
     @boxes.each do |box|
-      box_quantity = box[:quantity]
-      
-      # Add sides (2 per box)
-      side_key = [box[:side_width], box[:side_height]]
-      consolidated_pieces[side_key] += 2 * box_quantity
-      
-      # Add top/bottom pieces (2 per box)
-      top_bottom_key = [box[:top_bottom_width], box[:top_bottom_height]]
-      consolidated_pieces[top_bottom_key] += 2 * box_quantity
-      
-      # Add back pieces (1 per box)
-      back_key = [box[:back_width], box[:back_height]]
-      consolidated_pieces[back_key] += 1 * box_quantity
+      box.pieces.each do |piece|
+        # Calculate quantity based on piece type
+        piece_quantity = case piece.name
+                        when 'Side' then 2 * box.quantity
+                        when 'Top/Bottom' then 2 * box.quantity
+                        when 'Back' then 1 * box.quantity
+                        else 1 * box.quantity  # default fallback
+                        end
+        
+        # Use normalized dimensions (smallest to largest)
+        normalized_key = piece.normalized_dimensions
+        consolidated_pieces[normalized_key] += piece_quantity
+      end
     end
     
     CSV.open(output_file, 'w') do |csv|
       # Write header
-      csv << ['Width', 'Height', 'Quantity']
+      csv << ['Smaller Dimension', 'Larger Dimension', 'Quantity']
       
-      # Sort by width, then height for consistent output
-      consolidated_pieces.sort.each do |(width, height), quantity|
-        csv << [width, height, quantity]
+      # Sort by smaller dimension, then larger dimension for consistent output
+      consolidated_pieces.sort.each do |(smaller_dim, larger_dim), quantity|
+        csv << [smaller_dim, larger_dim, quantity]
       end
     end
     
